@@ -54,3 +54,6 @@ google-services.json
 .claude/skills/
 .agents/
 skills-lock.json
+
+# Local design notes
+GLOSSARY.md
