@@ -26,7 +26,7 @@ import okhttp3.mockwebserver.RecordedRequest;
 public abstract class SdkTestCase {
     static final String TOKEN = "test-token";
     static final String HTTP_LOG_TAG = "MoveoOneHttpService";
-    private static final int NO_TIMED_FLUSH_SECONDS = 3600;
+    static final int NO_TIMED_FLUSH_SECONDS = 3600;
 
     LocalServer server;
     MoveoOne sdk;

@@ -24,7 +24,6 @@ public class Util {
     private static final int CONNECTION_TIMEOUT = 2000;
     private static final int READ_TIMEOUT = 30000;
     private static final int MAX_RETRIES = 3;
-    private static final int PREDICTION_TIMEOUT = 400;
 
     public static boolean isOnline(Context context) {
         try {
@@ -141,7 +140,8 @@ public class Util {
     }
 
     /**
-     * Performs a prediction request to the Dolphin service.
+     * Performs a prediction request to the Dolphin service, with the default predict timeout
+     * (500 ms).
      * 
      * @param modelId The model ID for prediction
      * @param sessionId The current session ID
@@ -151,14 +151,35 @@ public class Util {
      * @throws IOException if request fails
      */
     public static PredictionResponse performPredictionRequest(String modelId, String sessionId, List<MoveoOneEntity> events, String token) throws IOException {
-        return performPredictionRequest(Constants.DOLPHIN_BASE_URL, modelId, sessionId, events, token);
+        return performPredictionRequest(modelId, sessionId, events, token, EffectiveValues.DEFAULT_PREDICT_TIMEOUT_MS);
     }
 
     /**
-     * As {@link #performPredictionRequest(String, String, List, String)}, against Dolphin at
+     * Performs a prediction request to the Dolphin service with a given predict timeout.
+     *
+     * @param modelId The model ID for prediction
+     * @param sessionId The current session ID
+     * @param events The events from the current buffer
+     * @param token The authorization token
+     * @param timeoutMs The predict timeout in milliseconds: the longest wait to connect and the
+     *                  longest wait for data. Allowed range 100 to 5000; a value outside it is
+     *                  clamped to the nearest limit.
+     * @return PredictionResponse containing the result
+     * @throws IOException if request fails
+     */
+    public static PredictionResponse performPredictionRequest(String modelId, String sessionId, List<MoveoOneEntity> events, String token, int timeoutMs) throws IOException {
+        return performPredictionRequest(Constants.DOLPHIN_BASE_URL, modelId, sessionId, events, token, timeoutMs);
+    }
+
+    /**
+     * As {@link #performPredictionRequest(String, String, List, String, int)}, against Dolphin at
      * {@code dolphinBaseUrl}.
      */
-    static PredictionResponse performPredictionRequest(String dolphinBaseUrl, String modelId, String sessionId, List<MoveoOneEntity> events, String token) throws IOException {
+    static PredictionResponse performPredictionRequest(String dolphinBaseUrl, String modelId, String sessionId, List<MoveoOneEntity> events, String token, int timeoutMs) throws IOException {
+        int predictTimeoutMs = EffectiveValues.clampPredictTimeoutMs(timeoutMs);
+        if (predictTimeoutMs != timeoutMs) {
+            Log.d(TAG, "predict timeout: requested " + timeoutMs + " ms is outside the allowed range, applied " + predictTimeoutMs + " ms");
+        }
         Log.d(TAG, "Attempting prediction request for model: " + modelId + " with " + events.size() + " events");
         
         HttpURLConnection connection = null;
@@ -171,11 +192,11 @@ public class Util {
             String endpointUrl = dolphinBaseUrl + "/api/models/" + 
                     java.net.URLEncoder.encode(modelId, "UTF-8") + "/predict";
             
-            // Setup connection with shorter timeout for predictions
+            // The predict timeout is both the longest wait to connect and the longest wait for data
             URL url = new URL(endpointUrl);
             connection = (HttpURLConnection) url.openConnection();
-            connection.setConnectTimeout(PREDICTION_TIMEOUT);
-            connection.setReadTimeout(PREDICTION_TIMEOUT);
+            connection.setConnectTimeout(predictTimeoutMs);
+            connection.setReadTimeout(predictTimeoutMs);
 
             // Setup request method and headers
             connection.setRequestMethod("POST");
@@ -290,7 +311,7 @@ public class Util {
 
         } catch (java.net.SocketTimeoutException e) {
             Log.e(TAG, "Prediction request timed out", e);
-            return new PredictionResponse(false, "timeout", "Request timed out after " + PREDICTION_TIMEOUT + " milliseconds");
+            return new PredictionResponse(false, "timeout", "Request timed out after " + predictTimeoutMs + " milliseconds");
         } catch (IOException e) {
             Log.e(TAG, "Prediction request failed", e);
             return new PredictionResponse(false, "network_error", "Network error - please check your connection");

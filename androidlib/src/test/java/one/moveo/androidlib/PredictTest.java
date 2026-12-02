@@ -51,9 +51,9 @@ public class PredictTest extends SdkTestCase {
 
         assertFalse(result.isSuccess());
         assertEquals("timeout", result.getStatus());
-        assertEquals("Request timed out after 400 milliseconds", result.getMessage());
-        assertTrue("gave up after " + elapsedMs + " ms, before the 400 ms timeout", elapsedMs >= 400);
-        assertTrue("gave up after " + elapsedMs + " ms, long after the 400 ms timeout", elapsedMs < 1_400);
+        assertEquals("Request timed out after 500 milliseconds", result.getMessage());
+        assertTrue("gave up after " + elapsedMs + " ms, before the 500 ms timeout", elapsedMs >= 500);
+        assertTrue("gave up after " + elapsedMs + " ms, long after the 500 ms timeout", elapsedMs < 1_400);
     }
 
     @Test

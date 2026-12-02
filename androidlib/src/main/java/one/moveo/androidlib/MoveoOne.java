@@ -38,13 +38,15 @@ public class MoveoOne {
     private boolean logging = false;
 
     private int flushInterval = 10;
-    private int maxThreshold = 500;
     private Timer flushTimer = null;
     private boolean started = false;
     private String context = "";
     private String sessionId = "";
     private boolean customPush = false;
     private boolean calculateLatency = true;
+
+    // The predict timeout and the max buffer size in effect, read at each use.
+    private final EffectiveValues effectiveValues = new EffectiveValues();
 
     /**
      * The test seam: builds an SDK that sends events to {@code eventServiceEndpoint} and asks
@@ -75,6 +77,34 @@ public class MoveoOne {
 
     public void calculateLatency(boolean calculateLatency) {
         this.calculateLatency = calculateLatency;
+    }
+
+    /**
+     * Sets the predict timeout in milliseconds: the longest {@code predict} waits to connect, and
+     * the longest it waits for data from the server. Allowed range 100 to 5000; a value outside
+     * it is clamped to the nearest limit. Applies from the next {@code predict} call.
+     *
+     * @param timeoutMs The predict timeout in milliseconds
+     */
+    public void setPredictTimeout(int timeoutMs) {
+        int applied = effectiveValues.setPredictTimeoutOption(timeoutMs);
+        if (applied != timeoutMs) {
+            log("predict timeout: requested " + timeoutMs + " ms is outside the allowed range, applied " + applied + " ms");
+        }
+    }
+
+    /**
+     * Sets the max buffer size: the number of buffered events at which a flush is forced.
+     * Allowed range 10 to 5000; a value outside it is clamped to the nearest limit. Applies from
+     * the next tracked event.
+     *
+     * @param size The max buffer size in events
+     */
+    public void setMaxBufferSize(int size) {
+        int applied = effectiveValues.setMaxBufferSizeOption(size);
+        if (applied != size) {
+            log("max buffer size: requested " + size + " events is outside the allowed range, applied " + applied + " events");
+        }
     }
 
 
@@ -209,7 +239,7 @@ public class MoveoOne {
 
     private void flushOrRecord(boolean isStopOrStart) {
         if (!customPush) {
-            if (buffer.size() >= maxThreshold || isStopOrStart) {
+            if (buffer.size() >= effectiveValues.maxBufferSize() || isStopOrStart) {
                 flush();
             } else if (flushTimer == null) {
                 setFlushTimeout();
@@ -381,6 +411,8 @@ public class MoveoOne {
         // Record start time for latency calculation
         long startTime = System.currentTimeMillis();
         String trimmedModelId = modelId.trim();
+        // The timeout in effect when the call starts applies to the whole call
+        int predictTimeoutMs = effectiveValues.predictTimeoutMs();
 
         // Perform prediction request asynchronously
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -388,7 +420,7 @@ public class MoveoOne {
                 try {
                     // Use current buffer events for prediction
                     List<MoveoOneEntity> currentEvents = new ArrayList<>(this.buffer);
-                    PredictionResponse response = Util.performPredictionRequest(dolphinBaseUrl, trimmedModelId, sessionId, currentEvents, token);
+                    PredictionResponse response = Util.performPredictionRequest(dolphinBaseUrl, trimmedModelId, sessionId, currentEvents, token, predictTimeoutMs);
                     
                     // Send latency data asynchronously if enabled
                     if (calculateLatency) {
@@ -414,7 +446,7 @@ public class MoveoOne {
             executor.execute(() -> {
                 try {
                     List<MoveoOneEntity> currentEvents = new ArrayList<>(this.buffer);
-                    PredictionResponse response = Util.performPredictionRequest(dolphinBaseUrl, trimmedModelId, sessionId, currentEvents, token);
+                    PredictionResponse response = Util.performPredictionRequest(dolphinBaseUrl, trimmedModelId, sessionId, currentEvents, token, predictTimeoutMs);
                     
                     // Send latency data asynchronously if enabled
                     if (calculateLatency) {

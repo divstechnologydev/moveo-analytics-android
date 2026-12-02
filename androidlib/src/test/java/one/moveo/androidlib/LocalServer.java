@@ -75,6 +75,11 @@ final class LocalServer {
         return response.setHeadersDelay(delayMs, TimeUnit.MILLISECONDS);
     }
 
+    /** The request is read and no response is ever sent; the connection stays open. */
+    static MockResponse unanswered() {
+        return new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE);
+    }
+
     /** The request is read and the connection is then closed without a response. */
     static MockResponse droppedConnection() {
         return new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST);
