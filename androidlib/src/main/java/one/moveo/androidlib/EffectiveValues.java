@@ -49,10 +49,13 @@ final class EffectiveValues {
     static final class ForOnePredict {
         final String token;
         final int predictTimeoutMs;
+        // 0 when no Remote Config has been fetched for the Token in this launch.
+        final long remoteConfigVersion;
 
-        private ForOnePredict(String token, int predictTimeoutMs) {
+        private ForOnePredict(String token, int predictTimeoutMs, long remoteConfigVersion) {
             this.token = token;
             this.predictTimeoutMs = predictTimeoutMs;
+            this.remoteConfigVersion = remoteConfigVersion;
         }
     }
 
@@ -66,11 +69,12 @@ final class EffectiveValues {
     }
 
     /**
-     * The Token and the predict timeout for one {@code predict} call, taken together so that a
-     * Token change meanwhile cannot leave one Token beside the timeout of another.
+     * The Token, the predict timeout and the Remote Config version for one {@code predict} call,
+     * taken together so that neither a Token change nor a Remote Config arriving meanwhile can
+     * leave the Token, timeout or version of one beside those of another.
      */
     synchronized ForOnePredict forOnePredict() {
-        return new ForOnePredict(token, predictTimeoutMs());
+        return new ForOnePredict(token, predictTimeoutMs(), remote().version);
     }
 
     synchronized int predictTimeoutMs() {

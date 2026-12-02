@@ -490,7 +490,8 @@ public class MoveoOne {
             return CompletableFuture.completedFuture(errorResponse);
         }
 
-        // The Token and the timeout in effect when the call starts apply to the whole call
+        // The Token, the timeout and the Remote Config version in effect when the call starts
+        // apply to the whole call, and are what its latency report records
         EffectiveValues.ForOnePredict forThisCall = effectiveValues.forOnePredict();
         String token = forThisCall.token;
         if (token == null || token.trim().isEmpty()) {
@@ -526,7 +527,7 @@ public class MoveoOne {
                     
                     // Send latency data asynchronously if enabled, as it is now that the call has finished
                     if (effectiveValues.latencyTrackingEnabled()) {
-                        sendLatencyDataAsync(trimmedModelId, startTime, response, token);
+                        sendLatencyDataAsync(trimmedModelId, startTime, response, forThisCall);
                     }
                     
                     return response;
@@ -536,7 +537,7 @@ public class MoveoOne {
                     
                     // Send latency data for failed requests too
                     if (effectiveValues.latencyTrackingEnabled()) {
-                        sendLatencyDataAsync(trimmedModelId, startTime, errorResponse, token);
+                        sendLatencyDataAsync(trimmedModelId, startTime, errorResponse, forThisCall);
                     }
                     
                     return errorResponse;
@@ -552,7 +553,7 @@ public class MoveoOne {
                     
                     // Send latency data asynchronously if enabled, as it is now that the call has finished
                     if (effectiveValues.latencyTrackingEnabled()) {
-                        sendLatencyDataAsync(trimmedModelId, startTime, response, token);
+                        sendLatencyDataAsync(trimmedModelId, startTime, response, forThisCall);
                     }
                     
                     future.complete(response);
@@ -562,7 +563,7 @@ public class MoveoOne {
                     
                     // Send latency data for failed requests too
                     if (effectiveValues.latencyTrackingEnabled()) {
-                        sendLatencyDataAsync(trimmedModelId, startTime, errorResponse, token);
+                        sendLatencyDataAsync(trimmedModelId, startTime, errorResponse, forThisCall);
                     }
                     
                     future.complete(errorResponse);
@@ -573,23 +574,37 @@ public class MoveoOne {
     }
 
     /**
+     * The latency data of a report: the predict timeout the call used and the Remote Config
+     * version in effect for it. Both are sent as text holding a whole number, as the Swift SDK
+     * sends them.
+     */
+    private static Map<String, Object> latencyDataFor(EffectiveValues.ForOnePredict forThisCall) {
+        Map<String, Object> latencyData = new HashMap<>();
+        latencyData.put("predict_timeout_ms", String.valueOf(forThisCall.predictTimeoutMs));
+        latencyData.put("remote_config_version", String.valueOf(forThisCall.remoteConfigVersion));
+        return latencyData;
+    }
+
+    /**
      * Sends latency data asynchronously without blocking the main prediction response.
      * This method runs in a separate thread to ensure it doesn't affect client performance.
      * 
      * @param modelId The model ID used for prediction
      * @param startTime The timestamp when prediction request started
      * @param response The prediction response (success or failure)
-     * @param token The Token the prediction was requested with
+     * @param forThisCall What the prediction ran under: its Token, and the timeout and Remote
+     *                    Config version the report records
      */
-    private void sendLatencyDataAsync(String modelId, long startTime, PredictionResponse response, String token) {
+    private void sendLatencyDataAsync(String modelId, long startTime, PredictionResponse response,
+                                      EffectiveValues.ForOnePredict forThisCall) {
+        String token = forThisCall.token;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             CompletableFuture.runAsync(() -> {
                 try {
                     long endTime = System.currentTimeMillis();
                     int totalExecutionTimeMs = (int) (endTime - startTime);
                     
-                    // Create latency request with empty latency data for now
-                    Map<String, Object> latencyData = new HashMap<>();
+                    Map<String, Object> latencyData = latencyDataFor(forThisCall);
                     
                     LatencyRequest latencyRequest = new LatencyRequest(
                         modelId,
@@ -611,8 +626,7 @@ public class MoveoOne {
                     long endTime = System.currentTimeMillis();
                     int totalExecutionTimeMs = (int) (endTime - startTime);
                     
-                    // Create latency request with empty latency data for now
-                    Map<String, Object> latencyData = new HashMap<>();
+                    Map<String, Object> latencyData = latencyDataFor(forThisCall);
                     
                     LatencyRequest latencyRequest = new LatencyRequest(
                         modelId,
