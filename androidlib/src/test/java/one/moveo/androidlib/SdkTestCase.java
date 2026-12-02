@@ -1,5 +1,7 @@
 package one.moveo.androidlib;
 
+import static org.junit.Assert.assertEquals;
+
 import android.os.Build;
 
 import org.json.JSONException;
@@ -13,6 +15,7 @@ import org.robolectric.shadows.ShadowLog;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import okhttp3.mockwebserver.RecordedRequest;
 
@@ -27,23 +30,126 @@ public abstract class SdkTestCase {
     static final String TOKEN = "test-token";
     static final String HTTP_LOG_TAG = "MoveoOneHttpService";
     static final int NO_TIMED_FLUSH_SECONDS = 3600;
+    // Stands in for the 5 seconds Integrators get, so that tests do not wait that long.
+    static final long RETRY_DELAY_MS = 300;
+    static final String FETCH_FAILED = "Remote Config fetch failed: ";
+    static final String REMOTE_CONFIG_RECEIVED = "Remote Config version ";
 
     LocalServer server;
     MoveoOne sdk;
+    private final List<MoveoOne> sdks = new ArrayList<>();
 
     @Before
     public void startServerAndSdk() throws Exception {
         server = new LocalServer();
         server.start();
-        sdk = new MoveoOne(server.eventServiceEndpoint(), server.dolphinBaseUrl());
-        // No test leaves a flush timer that fires during a later test. Tests about the flush
-        // interval set their own.
-        sdk.setFlushInterval(NO_TIMED_FLUSH_SECONDS);
+        sdk = newSdk(server.eventServiceEndpoint(), server.dolphinBaseUrl(), RETRY_DELAY_MS);
     }
 
     @After
     public void shutdownServer() throws Exception {
+        // A fetch or a retry that outlives its test logs nothing into a later one.
+        for (MoveoOne created : sdks) {
+            created.setLogging(false);
+        }
         server.shutdown();
+    }
+
+    /** An SDK instance like the one each test starts with, with its own retry delay. */
+    MoveoOne newSdk(long retryDelayMs) {
+        return newSdk(server.eventServiceEndpoint(), server.dolphinBaseUrl(), retryDelayMs);
+    }
+
+    MoveoOne newSdk(String eventServiceEndpoint, String dolphinBaseUrl, long retryDelayMs) {
+        MoveoOne created = new MoveoOne(eventServiceEndpoint, dolphinBaseUrl, retryDelayMs);
+        // No test leaves a flush timer that fires during a later test. Tests about the flush
+        // interval set their own.
+        created.setFlushInterval(NO_TIMED_FLUSH_SECONDS);
+        sdks.add(created);
+        return created;
+    }
+
+    /** Every later Remote Config request is answered with {@code body}. */
+    void remoteConfigIs(String body) {
+        server.respondTo(LocalServer.REMOTE_CONFIG_PATH, LocalServer.json(200, body));
+    }
+
+    /**
+     * Initializes {@code sdk} and waits until the Remote Config it fetched is in effect. It
+     * leaves logging on, which is how the test sees the Remote Config arrive.
+     */
+    static void initializeAndAwaitRemoteConfig(MoveoOne sdk, String token) throws InterruptedException {
+        int receivedBefore = linesStartingWith(REMOTE_CONFIG_RECEIVED).size();
+        sdk.setLogging(true);
+        sdk.initialize(token);
+        awaitLogLines(REMOTE_CONFIG_RECEIVED, receivedBefore + 1, 5_000);
+    }
+
+    /** The lines the SDK's main class has logged so far about a value it clamped. */
+    static List<String> clampLines() {
+        List<String> matching = new ArrayList<>();
+        for (String line : logLines(MoveoOne.TAG)) {
+            if (line.contains("outside the allowed range")) {
+                matching.add(line);
+            }
+        }
+        return matching;
+    }
+
+    /** The lines the SDK's main class has logged so far that start with {@code prefix}. */
+    static List<String> linesStartingWith(String prefix) {
+        List<String> matching = new ArrayList<>();
+        for (String line : logLines(MoveoOne.TAG)) {
+            if (line.startsWith(prefix)) {
+                matching.add(line);
+            }
+        }
+        return matching;
+    }
+
+    /**
+     * Waits until the SDK's main class has logged {@code count} lines starting with
+     * {@code prefix} and returns them; fails if fewer are logged within the timeout.
+     */
+    static List<String> awaitLogLines(String prefix, int count, long timeoutMs) throws InterruptedException {
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000;
+        while (true) {
+            List<String> matching = linesStartingWith(prefix);
+            if (matching.size() >= count) {
+                return matching;
+            }
+            if (System.nanoTime() >= deadline) {
+                throw new AssertionError("Fewer than " + count + " log lines starting with \"" + prefix
+                        + "\" within " + timeoutMs + " ms; logged: " + logLines(MoveoOne.TAG));
+            }
+            Thread.sleep(10);
+        }
+    }
+
+    /**
+     * Starts a session if none is started and tracks until a flush is forced, then returns how
+     * many events that flush carried: the max buffer size in effect. Call it once per test.
+     */
+    int eventsInFirstForcedFlush() throws Exception {
+        sdk.start("checkout");
+        // Stops as soon as the buffer check forces a flush; 5000 is the largest allowed size.
+        for (int i = 0; i < 5_001 && server.requestsTo(LocalServer.EVENTS_PATH).isEmpty(); i++) {
+            sdk.track("checkout", tap("button-" + i));
+            if (i % 5 == 4) {
+                Thread.sleep(2);
+            }
+        }
+        RecordedRequest flush = server.awaitRequestTo(LocalServer.EVENTS_PATH, 5_000);
+        return bodyOf(flush).getJSONArray("events").length();
+    }
+
+    /** The message of a prediction that times out because Dolphin never answers. */
+    String predictTimeoutMessage() throws Exception {
+        server.respondTo(LocalServer.predictPath("model-1"), LocalServer.unanswered());
+        sdk.start("checkout");
+        PredictionResponse result = sdk.predict("model-1").get(15, TimeUnit.SECONDS);
+        assertEquals("timeout", result.getStatus());
+        return result.getMessage();
     }
 
     static MoveoOneData tap(String id) {

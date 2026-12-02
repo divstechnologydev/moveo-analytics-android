@@ -46,7 +46,7 @@ public class MaxBufferSizeOptionTest extends SdkTestCase {
         sdk.setMaxBufferSize(10);
         // Setting the size does not flush by itself.
         Thread.sleep(300);
-        assertEquals(Collections.emptyList(), server.requests());
+        assertEquals(Collections.emptyList(), server.requestsOtherThanRemoteConfig());
 
         trackEvents(1);
 
@@ -60,7 +60,7 @@ public class MaxBufferSizeOptionTest extends SdkTestCase {
         setMaxBufferSizeWithLoggingOn(10);
 
         assertEquals(10, eventsInFirstFlushAfterTracking(20));
-        assertEquals(Collections.emptyList(), logLines(MoveoOne.TAG));
+        assertEquals(Collections.emptyList(), clampLines());
     }
 
     @Test
@@ -72,7 +72,7 @@ public class MaxBufferSizeOptionTest extends SdkTestCase {
         assertEquals(
                 Collections.singletonList(
                         "max buffer size: requested 9 events is outside the allowed range, applied 10 events"),
-                logLines(MoveoOne.TAG));
+                clampLines());
     }
 
     @Test
@@ -81,7 +81,7 @@ public class MaxBufferSizeOptionTest extends SdkTestCase {
         setMaxBufferSizeWithLoggingOn(5_000);
 
         assertEquals(5_000, eventsInFirstFlushAfterTracking(5_010));
-        assertEquals(Collections.emptyList(), logLines(MoveoOne.TAG));
+        assertEquals(Collections.emptyList(), clampLines());
     }
 
     @Test
@@ -93,7 +93,7 @@ public class MaxBufferSizeOptionTest extends SdkTestCase {
         assertEquals(
                 Collections.singletonList(
                         "max buffer size: requested 5001 events is outside the allowed range, applied 5000 events"),
-                logLines(MoveoOne.TAG));
+                clampLines());
     }
 
     @Test

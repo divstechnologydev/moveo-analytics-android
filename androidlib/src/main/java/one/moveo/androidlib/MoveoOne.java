@@ -26,6 +26,11 @@ public class MoveoOne {
     public static final String TAG = "MOVEO_ONE";
     public static final String API_ENDPOINT = "https://api.moveo.one/api/analytic/event";
 
+    private static final String REMOTE_CONFIG_THREAD_NAME = "MoveoOneRemoteConfig";
+
+    // How long after a Remote Config fetch that failed in a way that may pass it is tried again.
+    private static final long REMOTE_CONFIG_RETRY_DELAY_MS = 5_000;
+
     private static final MoveoOne instance = new MoveoOne(API_ENDPOINT, Constants.DOLPHIN_BASE_URL);
     private final List<MoveoOneEntity> buffer = new ArrayList<>();
 
@@ -33,9 +38,10 @@ public class MoveoOne {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final String eventServiceEndpoint;
     private final String dolphinBaseUrl;
-    private String token = "";
+    private final long remoteConfigRetryDelayMs;
 
-    private boolean logging = false;
+    // Also read by the thread that fetches the Remote Config.
+    private volatile boolean logging = false;
 
     private int flushInterval = 10;
     private Timer flushTimer = null;
@@ -45,7 +51,8 @@ public class MoveoOne {
     private boolean customPush = false;
     private boolean calculateLatency = true;
 
-    // The predict timeout and the max buffer size in effect, read at each use.
+    // The Token, the Options and the fetched Remote Config, and so the predict timeout and the max
+    // buffer size in effect, read at each use.
     private final EffectiveValues effectiveValues = new EffectiveValues();
 
     /**
@@ -54,8 +61,18 @@ public class MoveoOne {
      * {@link #getInstance()}, which uses the fixed production addresses.
      */
     MoveoOne(String eventServiceEndpoint, String dolphinBaseUrl) {
+        this(eventServiceEndpoint, dolphinBaseUrl, REMOTE_CONFIG_RETRY_DELAY_MS);
+    }
+
+    /**
+     * As {@link #MoveoOne(String, String)}, with a shortened Remote Config retry delay so that
+     * tests do not wait 5 seconds. The Remote Config is read from the host of
+     * {@code eventServiceEndpoint}.
+     */
+    MoveoOne(String eventServiceEndpoint, String dolphinBaseUrl, long remoteConfigRetryDelayMs) {
         this.eventServiceEndpoint = eventServiceEndpoint;
         this.dolphinBaseUrl = dolphinBaseUrl;
+        this.remoteConfigRetryDelayMs = remoteConfigRetryDelayMs;
     }
 
     public static MoveoOne getInstance() {
@@ -63,8 +80,71 @@ public class MoveoOne {
     }
 
     public void initialize(String token) {
-        this.token = token;
+        boolean dropped = effectiveValues.use(token);
         log("Initialized");
+        if (dropped) {
+            log("Remote Config dropped");
+            logEffectiveValues();
+        }
+        startRemoteConfigFetch(token);
+    }
+
+    /**
+     * Starts a background fetch of the Remote Config for {@code token}, unless there is nothing
+     * to fetch: the Token is empty, is no longer the one in use, or already has its Remote Config.
+     * A fetch that fails in a way that may pass is tried once more after the retry delay.
+     *
+     * The fetch has a thread of its own, so that nothing waits for it: not the caller, and not
+     * the events sent on the single background thread below Android 7. The thread is a daemon
+     * and does not keep the app's process alive.
+     */
+    private void startRemoteConfigFetch(String token) {
+        if (token == null || token.trim().isEmpty() || !effectiveValues.awaitsRemoteConfig(token)) {
+            return;
+        }
+        Thread thread = new Thread(() -> {
+            try {
+                boolean mayPassOnRetry = fetchRemoteConfigOnce(token);
+                if (!mayPassOnRetry) {
+                    return;
+                }
+                Thread.sleep(remoteConfigRetryDelayMs);
+                if (effectiveValues.awaitsRemoteConfig(token)) {
+                    fetchRemoteConfigOnce(token);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (RuntimeException e) {
+                // Nothing from the fetch may reach the Integrator's code, or end the app.
+                log("Remote Config fetch failed: " + e);
+            }
+        }, REMOTE_CONFIG_THREAD_NAME);
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /**
+     * Makes one Remote Config request for {@code token} and puts the answer into effect, unless
+     * the Token has changed meanwhile. Returns whether the request failed in a way that may pass.
+     */
+    private boolean fetchRemoteConfigOnce(String token) {
+        RemoteConfigFetch.Result result = RemoteConfigFetch.run(eventServiceEndpoint, token);
+        if (result.remoteConfig == null) {
+            log("Remote Config fetch failed: " + result.failure);
+            return result.mayPassOnRetry;
+        }
+        if (effectiveValues.apply(result.remoteConfig, token)) {
+            log("Remote Config version " + result.remoteConfig.version + " received");
+            logEffectiveValues();
+        }
+        return false;
+    }
+
+    /** Logs each effective value and where it comes from. */
+    private void logEffectiveValues() {
+        for (String line : effectiveValues.logDescription()) {
+            log(line);
+        }
     }
 
     public void setLogging(boolean logging) {
@@ -91,6 +171,7 @@ public class MoveoOne {
         if (applied != timeoutMs) {
             log("predict timeout: requested " + timeoutMs + " ms is outside the allowed range, applied " + applied + " ms");
         }
+        logEffectiveValues();
     }
 
     /**
@@ -105,6 +186,7 @@ public class MoveoOne {
         if (applied != size) {
             log("max buffer size: requested " + size + " events is outside the allowed range, applied " + applied + " events");
         }
+        logEffectiveValues();
     }
 
 
@@ -310,6 +392,7 @@ public class MoveoOne {
     private void flush() {
         if (!customPush && !buffer.isEmpty()) {
             log("flushing");
+            String token = effectiveValues.token();
 
             this.clearFlushTimeout();
             List<MoveoOneEntity> dataToSend = new ArrayList<>();
@@ -329,7 +412,7 @@ public class MoveoOne {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 CompletableFuture.runAsync(() -> {
                     try {
-                        Util.performPostRequest(eventServiceEndpoint, dataToSend, this.token);
+                        Util.performPostRequest(eventServiceEndpoint, dataToSend, token);
                     } catch (IOException e) {
                         log("Error Future:" + e);
                     }
@@ -337,7 +420,7 @@ public class MoveoOne {
             } else {
                 executor.execute(() -> {
                     try {
-                        Util.performPostRequest(eventServiceEndpoint, dataToSend, this.token);
+                        Util.performPostRequest(eventServiceEndpoint, dataToSend, token);
                     } catch (IOException e) {
                         log("Error Executor:" + e);
                     }
@@ -390,6 +473,9 @@ public class MoveoOne {
             return CompletableFuture.completedFuture(errorResponse);
         }
 
+        // The Token and the timeout in effect when the call starts apply to the whole call
+        EffectiveValues.ForOnePredict forThisCall = effectiveValues.forOnePredict();
+        String token = forThisCall.token;
         if (token == null || token.trim().isEmpty()) {
             PredictionResponse errorResponse = new PredictionResponse(false, "not_initialized", 
                 "MoveoOne must be initialized before using predict method. Call initialize() first.");
@@ -411,8 +497,7 @@ public class MoveoOne {
         // Record start time for latency calculation
         long startTime = System.currentTimeMillis();
         String trimmedModelId = modelId.trim();
-        // The timeout in effect when the call starts applies to the whole call
-        int predictTimeoutMs = effectiveValues.predictTimeoutMs();
+        int predictTimeoutMs = forThisCall.predictTimeoutMs;
 
         // Perform prediction request asynchronously
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -424,7 +509,7 @@ public class MoveoOne {
                     
                     // Send latency data asynchronously if enabled
                     if (calculateLatency) {
-                        sendLatencyDataAsync(trimmedModelId, startTime, response);
+                        sendLatencyDataAsync(trimmedModelId, startTime, response, token);
                     }
                     
                     return response;
@@ -434,7 +519,7 @@ public class MoveoOne {
                     
                     // Send latency data for failed requests too
                     if (calculateLatency) {
-                        sendLatencyDataAsync(trimmedModelId, startTime, errorResponse);
+                        sendLatencyDataAsync(trimmedModelId, startTime, errorResponse, token);
                     }
                     
                     return errorResponse;
@@ -450,7 +535,7 @@ public class MoveoOne {
                     
                     // Send latency data asynchronously if enabled
                     if (calculateLatency) {
-                        sendLatencyDataAsync(trimmedModelId, startTime, response);
+                        sendLatencyDataAsync(trimmedModelId, startTime, response, token);
                     }
                     
                     future.complete(response);
@@ -460,7 +545,7 @@ public class MoveoOne {
                     
                     // Send latency data for failed requests too
                     if (calculateLatency) {
-                        sendLatencyDataAsync(trimmedModelId, startTime, errorResponse);
+                        sendLatencyDataAsync(trimmedModelId, startTime, errorResponse, token);
                     }
                     
                     future.complete(errorResponse);
@@ -477,8 +562,9 @@ public class MoveoOne {
      * @param modelId The model ID used for prediction
      * @param startTime The timestamp when prediction request started
      * @param response The prediction response (success or failure)
+     * @param token The Token the prediction was requested with
      */
-    private void sendLatencyDataAsync(String modelId, long startTime, PredictionResponse response) {
+    private void sendLatencyDataAsync(String modelId, long startTime, PredictionResponse response, String token) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             CompletableFuture.runAsync(() -> {
                 try {

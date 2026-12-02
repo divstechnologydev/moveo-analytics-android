@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
@@ -22,20 +23,26 @@ import okhttp3.mockwebserver.SocketPolicy;
 final class LocalServer {
     static final String EVENTS_PATH = "/api/analytic/event";
     static final String LATENCY_PATH = "/api/prediction-latency";
+    static final String REMOTE_CONFIG_PATH = "/api/remote-config";
+
+    /** Chooses the response to one request. */
+    interface Responder {
+        MockResponse respond(RecordedRequest request);
+    }
 
     private static final long POLL_MS = 10;
 
     private final MockWebServer server = new MockWebServer();
     private final List<RecordedRequest> requests = new CopyOnWriteArrayList<>();
-    private final Map<String, MockResponse> responses = new ConcurrentHashMap<>();
+    private final Map<String, Responder> responders = new ConcurrentHashMap<>();
 
     void start() throws IOException {
         server.setDispatcher(new Dispatcher() {
             @Override
             public MockResponse dispatch(RecordedRequest request) {
                 requests.add(request);
-                MockResponse configured = responses.get(request.getRequestUrl().encodedPath());
-                return configured != null ? configured.clone() : json(200, "{}");
+                Responder responder = responders.get(request.getRequestUrl().encodedPath());
+                return responder != null ? responder.respond(request) : json(200, "{}");
             }
         });
         server.start();
@@ -61,7 +68,22 @@ final class LocalServer {
 
     /** Every later request to {@code path} is answered with {@code response}. */
     void respondTo(String path, MockResponse response) {
-        responses.put(path, response);
+        responders.put(path, request -> response.clone());
+    }
+
+    /** Every later request to {@code path} is answered with what {@code responder} chooses. */
+    void respondTo(String path, Responder responder) {
+        responders.put(path, responder);
+    }
+
+    /**
+     * Later requests to {@code path} are answered with {@code responses} in turn, and with the
+     * last of them from then on.
+     */
+    void respondInTurnTo(String path, MockResponse... responses) {
+        AtomicInteger next = new AtomicInteger();
+        responders.put(path, request ->
+                responses[Math.min(next.getAndIncrement(), responses.length - 1)].clone());
     }
 
     static MockResponse json(int status, String body) {
@@ -99,17 +121,36 @@ final class LocalServer {
         return matching;
     }
 
+    /** Every request received so far except those for the Remote Config. */
+    List<RecordedRequest> requestsOtherThanRemoteConfig() {
+        List<RecordedRequest> others = new ArrayList<>();
+        for (RecordedRequest request : requests) {
+            if (!REMOTE_CONFIG_PATH.equals(request.getRequestUrl().encodedPath())) {
+                others.add(request);
+            }
+        }
+        return others;
+    }
+
     /** Waits for the first request to {@code path}; fails if none arrives within the timeout. */
     RecordedRequest awaitRequestTo(String path, long timeoutMs) throws InterruptedException {
+        return awaitRequestsTo(path, 1, timeoutMs).get(0);
+    }
+
+    /**
+     * Waits until {@code count} requests to {@code path} have arrived and returns them; fails if
+     * fewer arrive within the timeout.
+     */
+    List<RecordedRequest> awaitRequestsTo(String path, int count, long timeoutMs) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         while (true) {
             List<RecordedRequest> matching = requestsTo(path);
-            if (!matching.isEmpty()) {
-                return matching.get(0);
+            if (matching.size() >= count) {
+                return matching;
             }
             if (System.nanoTime() >= deadline) {
-                throw new AssertionError("No request to " + path + " within " + timeoutMs
-                        + " ms; received: " + describeRequests());
+                throw new AssertionError("Fewer than " + count + " requests to " + path + " within "
+                        + timeoutMs + " ms; received: " + describeRequests());
             }
             Thread.sleep(POLL_MS);
         }

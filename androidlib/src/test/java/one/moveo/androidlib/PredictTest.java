@@ -99,7 +99,7 @@ public class PredictTest extends SdkTestCase {
         assertTrue(future.isDone());
         assertFalse(future.get().isSuccess());
         assertEquals("no_session", future.get().getStatus());
-        assertEquals(Collections.emptyList(), server.requests());
+        assertEquals(Collections.emptyList(), server.requestsOtherThanRemoteConfig());
     }
 
     @Test

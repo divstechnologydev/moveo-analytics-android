@@ -66,8 +66,7 @@ public class PredictTimeoutOptionTest extends SdkTestCase {
         try (UnconnectableServer dolphin = UnconnectableServer.open()) {
             assumeTrue("this machine refuses connections instead of leaving them waiting",
                     dolphin != null);
-            MoveoOne unreachable = new MoveoOne(server.eventServiceEndpoint(), dolphin.baseUrl());
-            unreachable.setFlushInterval(NO_TIMED_FLUSH_SECONDS);
+            MoveoOne unreachable = newSdk(server.eventServiceEndpoint(), dolphin.baseUrl(), RETRY_DELAY_MS);
             unreachable.initialize(TOKEN);
             unreachable.start("checkout");
 
@@ -86,7 +85,7 @@ public class PredictTimeoutOptionTest extends SdkTestCase {
     @Test
     public void aPredictTimeoutAtTheLowerLimitIsUsedUnchanged() throws Exception {
         assertEquals("Request timed out after 100 milliseconds", timeoutMessageAfterSetting(100));
-        assertEquals(Collections.emptyList(), logLines(MoveoOne.TAG));
+        assertEquals(Collections.emptyList(), clampLines());
     }
 
     @Test
@@ -95,7 +94,7 @@ public class PredictTimeoutOptionTest extends SdkTestCase {
         assertEquals(
                 Collections.singletonList(
                         "predict timeout: requested 99 ms is outside the allowed range, applied 100 ms"),
-                logLines(MoveoOne.TAG));
+                clampLines());
     }
 
     // Waits out the full 5 seconds, so it runs once; clamping does not depend on the Android version.
@@ -103,7 +102,7 @@ public class PredictTimeoutOptionTest extends SdkTestCase {
     @Config(sdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     public void aPredictTimeoutAtTheUpperLimitIsUsedUnchanged() throws Exception {
         assertEquals("Request timed out after 5000 milliseconds", timeoutMessageAfterSetting(5_000));
-        assertEquals(Collections.emptyList(), logLines(MoveoOne.TAG));
+        assertEquals(Collections.emptyList(), clampLines());
     }
 
     // Waits out the full 5 seconds, so it runs once; clamping does not depend on the Android version.
@@ -114,7 +113,7 @@ public class PredictTimeoutOptionTest extends SdkTestCase {
         assertEquals(
                 Collections.singletonList(
                         "predict timeout: requested 5001 ms is outside the allowed range, applied 5000 ms"),
-                logLines(MoveoOne.TAG));
+                clampLines());
     }
 
     @Test
