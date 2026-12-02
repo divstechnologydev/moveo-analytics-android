@@ -126,9 +126,10 @@ public class PredictTimeoutOptionTest extends SdkTestCase {
     @Test
     public void thePredictionHelperClampsATimeoutOutsideTheAllowedRangeAndLogsIt() throws Exception {
         server.respondTo(PREDICT_PATH, LocalServer.unanswered());
+        sdk.setLogging(true);
 
         PredictionResponse result = Util.performPredictionRequest(server.dolphinBaseUrl(), MODEL,
-                "sid_1", Collections.<MoveoOneEntity>emptyList(), TOKEN, 99);
+                "sid_1", Collections.<MoveoOneEntity>emptyList(), TOKEN, 99, sdk.sdkLog());
 
         assertEquals("timeout", result.getStatus());
         assertEquals("Request timed out after 100 milliseconds", result.getMessage());

@@ -4,7 +4,6 @@ import static org.junit.Assert.assertEquals;
 
 import org.junit.Test;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -94,14 +93,14 @@ public class RemoteConfigValuesTest extends SdkTestCase {
 
     @Test
     public void receivedValuesAreClampedAtEachLimitAndOnePastIt() throws Exception {
-        assertEquals(effective(100, 10), effectiveValuesAfterReceiving(99, 9));
-        assertEquals(effective(100, 10), effectiveValuesAfterReceiving(100, 10));
-        assertEquals(effective(101, 11), effectiveValuesAfterReceiving(101, 11));
-        assertEquals(effective(4_999, 4_999), effectiveValuesAfterReceiving(4_999, 4_999));
-        assertEquals(effective(5_000, 5_000), effectiveValuesAfterReceiving(5_000, 5_000));
-        assertEquals(effective(5_000, 5_000), effectiveValuesAfterReceiving(5_001, 5_001));
-        assertEquals(effective(100, 10), effectiveValuesAfterReceiving(-1, 0));
-        assertEquals(effective(5_000, 5_000), effectiveValuesAfterReceiving(3_000_000_000L, 3_000_000_000L));
+        assertEquals(effective(100, 10), twoValuesAfterReceiving(99, 9));
+        assertEquals(effective(100, 10), twoValuesAfterReceiving(100, 10));
+        assertEquals(effective(101, 11), twoValuesAfterReceiving(101, 11));
+        assertEquals(effective(4_999, 4_999), twoValuesAfterReceiving(4_999, 4_999));
+        assertEquals(effective(5_000, 5_000), twoValuesAfterReceiving(5_000, 5_000));
+        assertEquals(effective(5_000, 5_000), twoValuesAfterReceiving(5_001, 5_001));
+        assertEquals(effective(100, 10), twoValuesAfterReceiving(-1, 0));
+        assertEquals(effective(5_000, 5_000), twoValuesAfterReceiving(3_000_000_000L, 3_000_000_000L));
     }
 
     @Test
@@ -142,10 +141,10 @@ public class RemoteConfigValuesTest extends SdkTestCase {
     }
 
     @Test
-    public void unknownFieldsAndTheValuesOfLaterTicketsAreIgnored() throws Exception {
+    public void unknownFieldsAreIgnored() throws Exception {
         remoteConfigIs("{\"version\":3,\"something_new\":{\"predict_timeout_ms\":4000},"
-                + "\"flush_interval_ms\":5000,\"logging_enabled\":true,"
-                + "\"latency_tracking_enabled\":false,\"max_buffer_size\":20,\"another\":[1,2]}");
+                + "\"hostname\":\"elsewhere.example\",\"flush_interval\":5000,"
+                + "\"max_buffer_size\":20,\"another\":[1,2]}");
         initializeAndAwaitRemoteConfig(sdk, TOKEN);
 
         assertEquals("Request timed out after 500 milliseconds", predictTimeoutMessage());
@@ -204,16 +203,9 @@ public class RemoteConfigValuesTest extends SdkTestCase {
                 "max buffer size: " + maxBufferSize + " events (Remote Config)");
     }
 
-    /** The effective values a fresh SDK instance logs once it has received the two values. */
-    private List<String> effectiveValuesAfterReceiving(long predictTimeoutMs, long maxBufferSize) throws Exception {
-        remoteConfigIs("{\"version\":3,\"predict_timeout_ms\":" + predictTimeoutMs
-                + ",\"max_buffer_size\":" + maxBufferSize + "}");
-        MoveoOne fresh = newSdk(RETRY_DELAY_MS);
-        int loggedBefore = linesStartingWith("max buffer size: ").size();
-        initializeAndAwaitRemoteConfig(fresh, TOKEN);
-        // The effective values are logged after the line that says the Remote Config arrived.
-        awaitLogLines("max buffer size: ", loggedBefore + 1, 5_000);
-        List<String> lines = logLines(MoveoOne.TAG);
-        return new ArrayList<>(lines.subList(lines.size() - 2, lines.size()));
+    /** The two values a fresh SDK instance logs as in effect once it has received them. */
+    private List<String> twoValuesAfterReceiving(long predictTimeoutMs, long maxBufferSize) throws Exception {
+        return effectiveValuesAfterReceiving("{\"version\":3,\"predict_timeout_ms\":" + predictTimeoutMs
+                + ",\"max_buffer_size\":" + maxBufferSize + "}").subList(0, 2);
     }
 }

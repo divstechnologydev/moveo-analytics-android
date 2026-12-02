@@ -23,8 +23,11 @@ public class RemoteConfigLoggingTest extends SdkTestCase {
                         "Initialized",
                         "Remote Config version 7 received",
                         "predict timeout: 250 ms (Remote Config)",
-                        "max buffer size: 40 events (Option)"),
-                awaitAllLogLines(4));
+                        "max buffer size: 40 events (Option)",
+                        "flush interval: 3600000 ms (Option)",
+                        "logging: on (Option)",
+                        "latency tracking: on (default)"),
+                linesAfterLoggingWasTurnedOn(awaitAllLogLines(EFFECTIVE_VALUES + 2 + EFFECTIVE_VALUES)));
     }
 
     @Test
@@ -39,8 +42,11 @@ public class RemoteConfigLoggingTest extends SdkTestCase {
                         "Initialized",
                         "Remote Config version 0 received",
                         "predict timeout: 500 ms (default)",
-                        "max buffer size: 500 events (default)"),
-                awaitAllLogLines(4));
+                        "max buffer size: 500 events (default)",
+                        "flush interval: 3600000 ms (Option)",
+                        "logging: on (Option)",
+                        "latency tracking: on (default)"),
+                linesAfterLoggingWasTurnedOn(awaitAllLogLines(EFFECTIVE_VALUES + 2 + EFFECTIVE_VALUES)));
     }
 
     @Test
@@ -54,16 +60,22 @@ public class RemoteConfigLoggingTest extends SdkTestCase {
                 Arrays.asList(
                         "predict timeout: 250 ms (Option)",
                         "max buffer size: 500 events (default)",
+                        "flush interval: 3600000 ms (Option)",
+                        "logging: on (Option)",
+                        "latency tracking: on (default)",
                         "predict timeout: 250 ms (Option)",
-                        "max buffer size: 40 events (Option)"),
-                logLines(MoveoOne.TAG));
+                        "max buffer size: 40 events (Option)",
+                        "flush interval: 3600000 ms (Option)",
+                        "logging: on (Option)",
+                        "latency tracking: on (default)"),
+                linesAfterLoggingWasTurnedOn(logLines(MoveoOne.TAG)));
     }
 
     @Test
     public void anOptionChangedUnderARemoteValueIsLoggedWithTheRemoteValueStillInEffect() throws Exception {
         remoteConfigIs("{\"version\":7,\"predict_timeout_ms\":250}");
         initializeAndAwaitRemoteConfig(sdk, TOKEN);
-        int loggedBefore = awaitAllLogLines(4).size();
+        int loggedBefore = awaitAllLogLines(EFFECTIVE_VALUES + 2 + EFFECTIVE_VALUES).size();
 
         sdk.setPredictTimeout(5_001);
 
@@ -72,7 +84,10 @@ public class RemoteConfigLoggingTest extends SdkTestCase {
                 Arrays.asList(
                         "predict timeout: requested 5001 ms is outside the allowed range, applied 5000 ms",
                         "predict timeout: 250 ms (Remote Config)",
-                        "max buffer size: 500 events (default)"),
+                        "max buffer size: 500 events (default)",
+                        "flush interval: 3600000 ms (Option)",
+                        "logging: on (Option)",
+                        "latency tracking: on (default)"),
                 lines.subList(loggedBefore, lines.size()));
     }
 
@@ -83,7 +98,7 @@ public class RemoteConfigLoggingTest extends SdkTestCase {
                         ? LocalServer.json(200, "{\"version\":7,\"predict_timeout_ms\":250}")
                         : LocalServer.unanswered());
         initializeAndAwaitRemoteConfig(sdk, "token-a");
-        int loggedBefore = awaitAllLogLines(4).size();
+        int loggedBefore = awaitAllLogLines(EFFECTIVE_VALUES + 2 + EFFECTIVE_VALUES).size();
 
         sdk.initialize("token-b");
 
@@ -93,7 +108,10 @@ public class RemoteConfigLoggingTest extends SdkTestCase {
                         "Initialized",
                         "Remote Config dropped",
                         "predict timeout: 500 ms (default)",
-                        "max buffer size: 500 events (default)"),
+                        "max buffer size: 500 events (default)",
+                        "flush interval: 3600000 ms (Option)",
+                        "logging: on (Option)",
+                        "latency tracking: on (default)"),
                 lines.subList(loggedBefore, lines.size()));
     }
 
@@ -109,8 +127,39 @@ public class RemoteConfigLoggingTest extends SdkTestCase {
         assertEquals(Collections.emptyList(), logLines(MoveoOne.TAG));
     }
 
+    @Test
+    public void eachEffectiveValueWithItsSourceIsLoggedWhenOneOfTheThreeExistingSettersIsCalled() {
+        sdk.setLogging(true);
+        sdk.setFlushInterval(20);
+        sdk.calculateLatency(false);
+
+        assertEquals(
+                Arrays.asList(
+                        "predict timeout: 500 ms (default)",
+                        "max buffer size: 500 events (default)",
+                        "flush interval: 3600000 ms (Option)",
+                        "logging: on (Option)",
+                        "latency tracking: on (default)",
+                        "predict timeout: 500 ms (default)",
+                        "max buffer size: 500 events (default)",
+                        "flush interval: 20000 ms (Option)",
+                        "logging: on (Option)",
+                        "latency tracking: on (default)",
+                        "predict timeout: 500 ms (default)",
+                        "max buffer size: 500 events (default)",
+                        "flush interval: 20000 ms (Option)",
+                        "logging: on (Option)",
+                        "latency tracking: off (Option)"),
+                logLines(MoveoOne.TAG));
+    }
+
     /** Waits until the SDK's main class has logged {@code count} lines and returns all of them. */
     private static List<String> awaitAllLogLines(int count) throws InterruptedException {
         return awaitLogLines("", count, 5_000);
+    }
+
+    /** {@code lines} without the effective values logged when logging was turned on in code. */
+    private static List<String> linesAfterLoggingWasTurnedOn(List<String> lines) {
+        return lines.subList(EFFECTIVE_VALUES, lines.size());
     }
 }

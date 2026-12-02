@@ -5,7 +5,6 @@ import static one.moveo.androidlib.Constants.MoveoOneEventType.TRACK;
 import static one.moveo.androidlib.Constants.MoveoOneEventType.UPDATE_METADATA;
 
 import android.os.Build;
-import android.util.Log;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -40,20 +39,18 @@ public class MoveoOne {
     private final String dolphinBaseUrl;
     private final long remoteConfigRetryDelayMs;
 
-    // Also read by the thread that fetches the Remote Config.
-    private volatile boolean logging = false;
-
-    private int flushInterval = 10;
     private Timer flushTimer = null;
     private boolean started = false;
     private String context = "";
     private String sessionId = "";
     private boolean customPush = false;
-    private boolean calculateLatency = true;
 
-    // The Token, the Options and the fetched Remote Config, and so the predict timeout and the max
-    // buffer size in effect, read at each use.
+    // The Token, the Options and the fetched Remote Config, and so the value in effect for each
+    // setting the Remote Config covers, read at each use.
     private final EffectiveValues effectiveValues = new EffectiveValues();
+
+    // Every line this instance prints to Logcat, from here and from the HTTP helper.
+    private final SdkLog sdkLog = new SdkLog(effectiveValues);
 
     /**
      * The test seam: builds an SDK that sends events to {@code eventServiceEndpoint} and asks
@@ -77,6 +74,11 @@ public class MoveoOne {
 
     public static MoveoOne getInstance() {
         return instance;
+    }
+
+    /** The log of this instance, for the HTTP helper's public methods. */
+    SdkLog sdkLog() {
+        return sdkLog;
     }
 
     public void initialize(String token) {
@@ -147,16 +149,33 @@ public class MoveoOne {
         }
     }
 
+    /**
+     * Turns the SDK's Logcat output on or off. Off unless set. A value set in the Organization's
+     * Remote Config is used in preference to this one.
+     */
     public void setLogging(boolean logging) {
-        this.logging = logging;
+        effectiveValues.setLoggingOption(logging);
+        logEffectiveValues();
     }
 
+    /**
+     * Sets the flush interval in whole seconds: how long buffered events wait before they are
+     * sent. 10 seconds unless set. A value set in the Organization's Remote Config is used in
+     * preference to this one. Applies from the next time the flush timer is scheduled.
+     */
     public void setFlushInterval(int flushInterval) {
-        this.flushInterval = flushInterval;
+        effectiveValues.setFlushIntervalOption(flushInterval);
+        logEffectiveValues();
     }
 
+    /**
+     * Turns latency tracking on or off: whether a prediction latency report is sent after each
+     * {@code predict}. On unless set. A value set in the Organization's Remote Config is used in
+     * preference to this one.
+     */
     public void calculateLatency(boolean calculateLatency) {
-        this.calculateLatency = calculateLatency;
+        effectiveValues.setLatencyTrackingOption(calculateLatency);
+        logEffectiveValues();
     }
 
     /**
@@ -412,7 +431,7 @@ public class MoveoOne {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 CompletableFuture.runAsync(() -> {
                     try {
-                        Util.performPostRequest(eventServiceEndpoint, dataToSend, token);
+                        Util.performPostRequest(eventServiceEndpoint, dataToSend, token, sdkLog);
                     } catch (IOException e) {
                         log("Error Future:" + e);
                     }
@@ -420,7 +439,7 @@ public class MoveoOne {
             } else {
                 executor.execute(() -> {
                     try {
-                        Util.performPostRequest(eventServiceEndpoint, dataToSend, token);
+                        Util.performPostRequest(eventServiceEndpoint, dataToSend, token, sdkLog);
                     } catch (IOException e) {
                         log("Error Executor:" + e);
                     }
@@ -440,7 +459,7 @@ public class MoveoOne {
             public void run() {
                 flush();
             }
-        }, flushInterval * 1000);
+        }, effectiveValues.flushIntervalMs());
     }
 
     private void clearFlushTimeout() {
@@ -452,9 +471,7 @@ public class MoveoOne {
     }
 
     private void log(String message) {
-        if (logging) {
-            Log.i(TAG, message);
-        }
+        sdkLog.i(TAG, message);
     }
 
     /**
@@ -505,10 +522,10 @@ public class MoveoOne {
                 try {
                     // Use current buffer events for prediction
                     List<MoveoOneEntity> currentEvents = new ArrayList<>(this.buffer);
-                    PredictionResponse response = Util.performPredictionRequest(dolphinBaseUrl, trimmedModelId, sessionId, currentEvents, token, predictTimeoutMs);
+                    PredictionResponse response = Util.performPredictionRequest(dolphinBaseUrl, trimmedModelId, sessionId, currentEvents, token, predictTimeoutMs, sdkLog);
                     
-                    // Send latency data asynchronously if enabled
-                    if (calculateLatency) {
+                    // Send latency data asynchronously if enabled, as it is now that the call has finished
+                    if (effectiveValues.latencyTrackingEnabled()) {
                         sendLatencyDataAsync(trimmedModelId, startTime, response, token);
                     }
                     
@@ -518,7 +535,7 @@ public class MoveoOne {
                     PredictionResponse errorResponse = new PredictionResponse(false, "error", "Unexpected error during prediction: " + e.getMessage());
                     
                     // Send latency data for failed requests too
-                    if (calculateLatency) {
+                    if (effectiveValues.latencyTrackingEnabled()) {
                         sendLatencyDataAsync(trimmedModelId, startTime, errorResponse, token);
                     }
                     
@@ -531,10 +548,10 @@ public class MoveoOne {
             executor.execute(() -> {
                 try {
                     List<MoveoOneEntity> currentEvents = new ArrayList<>(this.buffer);
-                    PredictionResponse response = Util.performPredictionRequest(dolphinBaseUrl, trimmedModelId, sessionId, currentEvents, token, predictTimeoutMs);
+                    PredictionResponse response = Util.performPredictionRequest(dolphinBaseUrl, trimmedModelId, sessionId, currentEvents, token, predictTimeoutMs, sdkLog);
                     
-                    // Send latency data asynchronously if enabled
-                    if (calculateLatency) {
+                    // Send latency data asynchronously if enabled, as it is now that the call has finished
+                    if (effectiveValues.latencyTrackingEnabled()) {
                         sendLatencyDataAsync(trimmedModelId, startTime, response, token);
                     }
                     
@@ -544,7 +561,7 @@ public class MoveoOne {
                     PredictionResponse errorResponse = new PredictionResponse(false, "error", "Unexpected error during prediction: " + e.getMessage());
                     
                     // Send latency data for failed requests too
-                    if (calculateLatency) {
+                    if (effectiveValues.latencyTrackingEnabled()) {
                         sendLatencyDataAsync(trimmedModelId, startTime, errorResponse, token);
                     }
                     
@@ -582,7 +599,7 @@ public class MoveoOne {
                         latencyData
                     );
                     
-                    Util.sendLatencyData(dolphinBaseUrl, latencyRequest, token);
+                    Util.sendLatencyData(dolphinBaseUrl, latencyRequest, token, sdkLog);
                     log("Latency data sent for model: " + modelId + " with execution time: " + totalExecutionTimeMs + "ms");
                 } catch (IOException e) {
                     log("Failed to send latency data: " + e.getMessage());
@@ -605,7 +622,7 @@ public class MoveoOne {
                         latencyData
                     );
                     
-                    Util.sendLatencyData(dolphinBaseUrl, latencyRequest, token);
+                    Util.sendLatencyData(dolphinBaseUrl, latencyRequest, token, sdkLog);
                     log("Latency data sent for model: " + modelId + " with execution time: " + totalExecutionTimeMs + "ms");
                 } catch (IOException e) {
                     log("Failed to send latency data: " + e.getMessage());

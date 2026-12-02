@@ -34,6 +34,9 @@ public abstract class SdkTestCase {
     static final long RETRY_DELAY_MS = 300;
     static final String FETCH_FAILED = "Remote Config fetch failed: ";
     static final String REMOTE_CONFIG_RECEIVED = "Remote Config version ";
+    // How many effective values the SDK logs, one line each, and how the last of them starts.
+    static final int EFFECTIVE_VALUES = 5;
+    static final String LAST_EFFECTIVE_VALUE = "latency tracking: ";
 
     LocalServer server;
     MoveoOne sdk;
@@ -83,6 +86,27 @@ public abstract class SdkTestCase {
         sdk.setLogging(true);
         sdk.initialize(token);
         awaitLogLines(REMOTE_CONFIG_RECEIVED, receivedBefore + 1, 5_000);
+    }
+
+    /**
+     * The effective values a fresh SDK instance logs once it has received {@code body} as its
+     * Remote Config: one line per setting, in the order predict timeout, max buffer size, flush
+     * interval, logging, latency tracking. Logging is turned on in code to see them.
+     */
+    List<String> effectiveValuesAfterReceiving(String body) throws InterruptedException {
+        return effectiveValuesAfterReceiving(newSdk(RETRY_DELAY_MS), body);
+    }
+
+    /** As {@link #effectiveValuesAfterReceiving(String)}, for an SDK the test has prepared. */
+    List<String> effectiveValuesAfterReceiving(MoveoOne prepared, String body) throws InterruptedException {
+        remoteConfigIs(body);
+        // Logged once when logging is turned on and once more when the Remote Config arrives;
+        // the latency tracking line is the last of each group.
+        int groupsBefore = linesStartingWith(LAST_EFFECTIVE_VALUE).size();
+        initializeAndAwaitRemoteConfig(prepared, TOKEN);
+        awaitLogLines(LAST_EFFECTIVE_VALUE, groupsBefore + 2, 5_000);
+        List<String> lines = logLines(MoveoOne.TAG);
+        return new ArrayList<>(lines.subList(lines.size() - EFFECTIVE_VALUES, lines.size()));
     }
 
     /** The lines the SDK's main class has logged so far about a value it clamped. */

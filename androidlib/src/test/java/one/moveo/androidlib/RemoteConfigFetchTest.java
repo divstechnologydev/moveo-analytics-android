@@ -12,6 +12,7 @@ import java.net.ResponseCache;
 import java.net.URI;
 import java.net.URLConnection;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -186,7 +187,8 @@ public class RemoteConfigFetchTest extends SdkTestCase {
         Thread.sleep(300);
         int fetches = server.requestsTo(LocalServer.REMOTE_CONFIG_PATH).size();
         assertTrue(fetches + " requests", fetches == 1 || fetches == 2);
-        assertEquals(Collections.singletonList("max buffer size: 20 events (Remote Config)"),
+        // The default was logged once, when logging was turned on.
+        assertEquals(Arrays.asList("max buffer size: 500 events (default)", "max buffer size: 20 events (Remote Config)"),
                 new ArrayList<>(new LinkedHashSet<>(linesStartingWith("max buffer size: "))));
         assertEquals(20, eventsInFirstForcedFlush());
     }
