@@ -49,3 +49,8 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Agent skills (installed locally via `npx skills`)
+.claude/skills/
+.agents/
+skills-lock.json
