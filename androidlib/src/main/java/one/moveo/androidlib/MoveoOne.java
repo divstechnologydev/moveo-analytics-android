@@ -26,10 +26,13 @@ public class MoveoOne {
     public static final String TAG = "MOVEO_ONE";
     public static final String API_ENDPOINT = "https://api.moveo.one/api/analytic/event";
 
-    private static final MoveoOne instance = new MoveoOne();
+    private static final MoveoOne instance = new MoveoOne(API_ENDPOINT, Constants.DOLPHIN_BASE_URL);
     private final List<MoveoOneEntity> buffer = new ArrayList<>();
 
-    private static final ExecutorService executor = Executors.newSingleThreadExecutor();
+    // Background work below Android 7. One per SDK instance, so instances built by tests share nothing.
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final String eventServiceEndpoint;
+    private final String dolphinBaseUrl;
     private String token = "";
 
     private boolean logging = false;
@@ -43,8 +46,14 @@ public class MoveoOne {
     private boolean customPush = false;
     private boolean calculateLatency = true;
 
-    private MoveoOne() {
-
+    /**
+     * The test seam: builds an SDK that sends events to {@code eventServiceEndpoint} and asks
+     * {@code dolphinBaseUrl} for predictions. Integrators get the shared instance from
+     * {@link #getInstance()}, which uses the fixed production addresses.
+     */
+    MoveoOne(String eventServiceEndpoint, String dolphinBaseUrl) {
+        this.eventServiceEndpoint = eventServiceEndpoint;
+        this.dolphinBaseUrl = dolphinBaseUrl;
     }
 
     public static MoveoOne getInstance() {
@@ -290,7 +299,7 @@ public class MoveoOne {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 CompletableFuture.runAsync(() -> {
                     try {
-                        Util.performPostRequest(API_ENDPOINT, dataToSend, this.token);
+                        Util.performPostRequest(eventServiceEndpoint, dataToSend, this.token);
                     } catch (IOException e) {
                         log("Error Future:" + e);
                     }
@@ -298,7 +307,7 @@ public class MoveoOne {
             } else {
                 executor.execute(() -> {
                     try {
-                        Util.performPostRequest(API_ENDPOINT, dataToSend, this.token);
+                        Util.performPostRequest(eventServiceEndpoint, dataToSend, this.token);
                     } catch (IOException e) {
                         log("Error Executor:" + e);
                     }
@@ -379,7 +388,7 @@ public class MoveoOne {
                 try {
                     // Use current buffer events for prediction
                     List<MoveoOneEntity> currentEvents = new ArrayList<>(this.buffer);
-                    PredictionResponse response = Util.performPredictionRequest(trimmedModelId, sessionId, currentEvents, token);
+                    PredictionResponse response = Util.performPredictionRequest(dolphinBaseUrl, trimmedModelId, sessionId, currentEvents, token);
                     
                     // Send latency data asynchronously if enabled
                     if (calculateLatency) {
@@ -405,7 +414,7 @@ public class MoveoOne {
             executor.execute(() -> {
                 try {
                     List<MoveoOneEntity> currentEvents = new ArrayList<>(this.buffer);
-                    PredictionResponse response = Util.performPredictionRequest(trimmedModelId, sessionId, currentEvents, token);
+                    PredictionResponse response = Util.performPredictionRequest(dolphinBaseUrl, trimmedModelId, sessionId, currentEvents, token);
                     
                     // Send latency data asynchronously if enabled
                     if (calculateLatency) {
@@ -455,7 +464,7 @@ public class MoveoOne {
                         latencyData
                     );
                     
-                    Util.sendLatencyData(latencyRequest, token);
+                    Util.sendLatencyData(dolphinBaseUrl, latencyRequest, token);
                     log("Latency data sent for model: " + modelId + " with execution time: " + totalExecutionTimeMs + "ms");
                 } catch (IOException e) {
                     log("Failed to send latency data: " + e.getMessage());
@@ -478,7 +487,7 @@ public class MoveoOne {
                         latencyData
                     );
                     
-                    Util.sendLatencyData(latencyRequest, token);
+                    Util.sendLatencyData(dolphinBaseUrl, latencyRequest, token);
                     log("Latency data sent for model: " + modelId + " with execution time: " + totalExecutionTimeMs + "ms");
                 } catch (IOException e) {
                     log("Failed to send latency data: " + e.getMessage());

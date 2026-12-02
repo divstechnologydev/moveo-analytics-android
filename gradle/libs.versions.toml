@@ -9,6 +9,8 @@ lombok = "1.18.36"
 material = "1.9.0"
 junit = "4.13.2"
 junit-version = "1.1.5"
+robolectric = "4.13"
+mockwebserver = "4.12.0"
 espresso-core = "3.5.1"
 xcompose-bom = " 2022.10.00"
 xcompose-bom-version = " 2022.10.00"
@@ -24,6 +26,8 @@ lifecycle-runtime-ktx = { module = "androidx lifecycle:lifecycle-runtime-ktx", v
 lombok = { module = "org.projectlombok:lombok", version.ref = "lombok" }
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "mockwebserver" }
 ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junit-version" }
 espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso-core" }
 xandroidx-xcompose-bom = { module = " androidx. compose: compose-bom", version.ref = "xcompose-bom-version" }

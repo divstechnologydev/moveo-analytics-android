@@ -151,6 +151,14 @@ public class Util {
      * @throws IOException if request fails
      */
     public static PredictionResponse performPredictionRequest(String modelId, String sessionId, List<MoveoOneEntity> events, String token) throws IOException {
+        return performPredictionRequest(Constants.DOLPHIN_BASE_URL, modelId, sessionId, events, token);
+    }
+
+    /**
+     * As {@link #performPredictionRequest(String, String, List, String)}, against Dolphin at
+     * {@code dolphinBaseUrl}.
+     */
+    static PredictionResponse performPredictionRequest(String dolphinBaseUrl, String modelId, String sessionId, List<MoveoOneEntity> events, String token) throws IOException {
         Log.d(TAG, "Attempting prediction request for model: " + modelId + " with " + events.size() + " events");
         
         HttpURLConnection connection = null;
@@ -160,7 +168,7 @@ public class Util {
 
         try {
             // Construct the prediction endpoint URL
-            String endpointUrl = Constants.DOLPHIN_BASE_URL + "/api/models/" + 
+            String endpointUrl = dolphinBaseUrl + "/api/models/" + 
                     java.net.URLEncoder.encode(modelId, "UTF-8") + "/predict";
             
             // Setup connection with shorter timeout for predictions
@@ -340,6 +348,14 @@ public class Util {
      * @throws IOException if request fails
      */
     public static void sendLatencyData(LatencyRequest latencyRequest, String token) throws IOException {
+        sendLatencyData(Constants.DOLPHIN_BASE_URL, latencyRequest, token);
+    }
+
+    /**
+     * As {@link #sendLatencyData(LatencyRequest, String)}, to Dolphin at
+     * {@code dolphinBaseUrl}.
+     */
+    static void sendLatencyData(String dolphinBaseUrl, LatencyRequest latencyRequest, String token) throws IOException {
         Log.d(TAG, "Sending latency data for model: " + latencyRequest.getModelId() + 
               " with execution time: " + latencyRequest.getTotalExecutionTimeMs() + "ms");
         
@@ -350,7 +366,7 @@ public class Util {
 
         try {
             // Construct the prediction-latency endpoint URL
-            String endpointUrl = Constants.DOLPHIN_BASE_URL + "/api/prediction-latency";
+            String endpointUrl = dolphinBaseUrl + "/api/prediction-latency";
             
             // Setup connection
             URL url = new URL(endpointUrl);

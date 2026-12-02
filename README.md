@@ -16,6 +16,7 @@
 - [Comprehensive Example Usage](#comprehensive-example-usage)
 - [Obtain API Key](#obtain-api-key)
 - [Dashboard Access](#dashboard-access)
+- [Contributing](#contributing)
 - [Support](#support)
 
 ## Introduction
@@ -635,6 +636,26 @@ The dashboard provides:
 - Custom report generation
 - Data export capabilities
 - Session replay and analysis
+
+## Contributing
+
+### Running the tests
+
+The library's tests drive the real SDK against an HTTP server that runs inside the test process, so they need no device, no emulator and no network access to Moveo One.
+
+Run them with JDK 17:
+
+```bash
+./gradlew :androidlib:testDebugUnitTest
+```
+
+If JDK 17 is not your default, point `JAVA_HOME` at it for the command, for example on macOS:
+
+```bash
+JAVA_HOME=$(/usr/libexec/java_home -v 17) ./gradlew :androidlib:testDebugUnitTest
+```
+
+The first run downloads the Android runtime used by the tests, so it needs an internet connection and takes longer.
 
 ## Support
 
