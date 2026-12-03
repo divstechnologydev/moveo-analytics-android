@@ -244,12 +244,4 @@ public class LatencyReportTest extends SdkTestCase {
         return bodyOf(server.awaitRequestTo(LocalServer.EVENTS_PATH, 5_000))
                 .getJSONArray("events").getJSONObject(0);
     }
-
-    private JSONObject latencyDataOfTheOnlyReport() throws Exception {
-        // A second report, if one were sent, is handed to the background as the first is.
-        Thread.sleep(300);
-        List<RecordedRequest> reports = server.awaitRequestsTo(LocalServer.LATENCY_PATH, 1, 5_000);
-        assertEquals(1, reports.size());
-        return bodyOf(reports.get(0)).getJSONObject("latency_data");
-    }
 }

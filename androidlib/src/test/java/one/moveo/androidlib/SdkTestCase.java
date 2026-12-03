@@ -176,6 +176,15 @@ public abstract class SdkTestCase {
         return result.getMessage();
     }
 
+    /** The latency data of the only latency report sent; fails if there is another. */
+    JSONObject latencyDataOfTheOnlyReport() throws Exception {
+        // A second report, if one were sent, is handed to the background as the first is.
+        Thread.sleep(300);
+        List<RecordedRequest> reports = server.awaitRequestsTo(LocalServer.LATENCY_PATH, 1, 5_000);
+        assertEquals(1, reports.size());
+        return bodyOf(reports.get(0)).getJSONObject("latency_data");
+    }
+
     static MoveoOneData tap(String id) {
         return new MoveoOneData("group", id, Constants.MoveoOneType.BUTTON,
                 Constants.MoveoOneAction.TAP, "value");

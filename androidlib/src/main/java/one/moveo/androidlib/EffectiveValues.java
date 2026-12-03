@@ -41,8 +41,12 @@ final class EffectiveValues {
     private Boolean loggingEnabledOption;
     private Boolean latencyTrackingEnabledOption;
 
-    // The Remote Config fetched for the Token in this launch. Null until a fetch succeeds, which
-    // reads as version 0 with nothing set.
+    // Whether the Integrator left Remote Config on. While it is off no Remote Config is fetched,
+    // held or put into effect.
+    private boolean remoteConfigEnabled = true;
+
+    // The Remote Config fetched for the Token in this launch. Null until a fetch succeeds and
+    // whenever Remote Config is off, which reads as version 0 with nothing set.
     private RemoteConfig remoteConfig;
 
     /** What one {@code predict} call runs under, all taken at the same moment. */
@@ -181,13 +185,15 @@ final class EffectiveValues {
     }
 
     /**
-     * Makes {@code token} the Token in use. A Remote Config that was fetched for another Token is
+     * Makes {@code token} the Token in use and turns Remote Config on or off. A Remote Config
+     * that was fetched for another Token, or that is held as Remote Config is turned off, is
      * dropped in the same step; returns whether one was.
      */
-    synchronized boolean use(String token) {
-        boolean sameToken = Objects.equals(this.token, token);
+    synchronized boolean use(String token, boolean remoteConfigEnabled) {
+        boolean keepsRemoteConfig = remoteConfigEnabled && Objects.equals(this.token, token);
         this.token = token;
-        if (sameToken || remoteConfig == null) {
+        this.remoteConfigEnabled = remoteConfigEnabled;
+        if (keepsRemoteConfig || remoteConfig == null) {
             return false;
         }
         remoteConfig = null;
@@ -195,19 +201,21 @@ final class EffectiveValues {
     }
 
     /**
-     * Whether a fetch for {@code token} is still worth making: it is the Token in use, and no
-     * Remote Config has been fetched for it in this launch.
+     * Whether a fetch for {@code token} is still worth making: Remote Config is on,
+     * {@code token} is the Token in use, and no Remote Config has been fetched for it in this
+     * launch.
      */
     synchronized boolean awaitsRemoteConfig(String token) {
-        return Objects.equals(this.token, token) && remoteConfig == null;
+        return remoteConfigEnabled && Objects.equals(this.token, token) && remoteConfig == null;
     }
 
     /**
      * Puts a fetched Remote Config into effect as a whole. One fetched for a Token no longer in
-     * use is discarded; returns whether it was applied.
+     * use, or arriving after Remote Config was turned off, is discarded; returns whether it was
+     * applied.
      */
     synchronized boolean apply(RemoteConfig fetched, String fetchedForToken) {
-        if (!Objects.equals(token, fetchedForToken)) {
+        if (!remoteConfigEnabled || !Objects.equals(token, fetchedForToken)) {
             return false;
         }
         remoteConfig = fetched;

@@ -81,9 +81,25 @@ public class MoveoOne {
         return sdkLog;
     }
 
+    /** Sets the Token the SDK identifies itself with, with Remote Config on. */
     public void initialize(String token) {
-        boolean dropped = effectiveValues.use(token);
+        initialize(token, true);
+    }
+
+    /**
+     * Sets the Token the SDK identifies itself with, and turns Remote Config on or off. With it
+     * off the SDK never asks for the Organization's Remote Config, and only the values set in
+     * code and the built-in defaults apply.
+     *
+     * @param token The Token of the Organization
+     * @param remoteConfigEnabled Whether the SDK fetches and obeys the Organization's Remote Config
+     */
+    public void initialize(String token, boolean remoteConfigEnabled) {
+        boolean dropped = effectiveValues.use(token, remoteConfigEnabled);
         log("Initialized");
+        if (!remoteConfigEnabled) {
+            log("Remote Config is off");
+        }
         if (dropped) {
             log("Remote Config dropped");
             logEffectiveValues();
@@ -93,7 +109,8 @@ public class MoveoOne {
 
     /**
      * Starts a background fetch of the Remote Config for {@code token}, unless there is nothing
-     * to fetch: the Token is empty, is no longer the one in use, or already has its Remote Config.
+     * to fetch: Remote Config is off, or the Token is empty, is no longer the one in use, or
+     * already has its Remote Config.
      * A fetch that fails in a way that may pass is tried once more after the retry delay.
      *
      * The fetch has a thread of its own, so that nothing waits for it: not the caller, and not
@@ -127,7 +144,8 @@ public class MoveoOne {
 
     /**
      * Makes one Remote Config request for {@code token} and puts the answer into effect, unless
-     * the Token has changed meanwhile. Returns whether the request failed in a way that may pass.
+     * the Token has changed or Remote Config has been turned off meanwhile. Returns whether the
+     * request failed in a way that may pass.
      */
     private boolean fetchRemoteConfigOnce(String token) {
         RemoteConfigFetch.Result result = RemoteConfigFetch.run(eventServiceEndpoint, token);
