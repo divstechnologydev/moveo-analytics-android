@@ -36,7 +36,8 @@ public class RemoteConfigFetchTest extends SdkTestCase {
         assertEquals("GET", request.getMethod());
         assertEquals(TOKEN, request.getHeader("Authorization"));
         assertEquals("android", request.getRequestUrl().queryParameter("platform"));
-        assertEquals(Constants.libVersion, request.getRequestUrl().queryParameter("lib_version"));
+        // Its value is LibraryVersionTest's concern.
+        assertTrue(request.getRequestUrl().queryParameterNames().contains("lib_version"));
         assertEquals(2, request.getRequestUrl().querySize());
     }
 

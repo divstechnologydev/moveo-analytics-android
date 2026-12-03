@@ -4,7 +4,7 @@ package one.moveo.androidlib;
 
 public class Constants {
 
-    public static String libVersion="1.0.14";
+    public static String libVersion="1.1.0";
     
     // Dolphin service URL for predictions
     public static final String DOLPHIN_BASE_URL = "https://dolphin-prod-229920351162.europe-west1.run.app";
