@@ -3,7 +3,6 @@ package one.moveo.androidlib;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
-import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -24,7 +23,14 @@ public class Util {
     private static final int CONNECTION_TIMEOUT = 2000;
     private static final int READ_TIMEOUT = 30000;
     private static final int MAX_RETRIES = 3;
-    private static final int PREDICTION_TIMEOUT = 400;
+
+    /**
+     * The log of the shared SDK instance, which the public helpers print to: they obey the
+     * logging setting in effect for it, as every other line the SDK prints does.
+     */
+    private static SdkLog sharedLog() {
+        return MoveoOne.getInstance().sdkLog();
+    }
 
     public static boolean isOnline(Context context) {
         try {
@@ -32,7 +38,7 @@ public class Util {
             NetworkInfo netInfo = cm.getActiveNetworkInfo();
             return netInfo != null && netInfo.isConnectedOrConnecting();
         } catch (SecurityException e) {
-            Log.e(TAG, "No permission to check connectivity", e);
+            sharedLog().e(TAG, "No permission to check connectivity", e);
             return true;
         }
     }
@@ -40,7 +46,7 @@ public class Util {
     /**
      * Converts a list of MoveoOneEntity to JSON Array format used by analytics and prediction APIs.
      */
-    private static JSONArray convertEntitiesToJsonArray(List<MoveoOneEntity> entities) {
+    private static JSONArray convertEntitiesToJsonArray(List<MoveoOneEntity> entities, SdkLog log) {
         JSONArray jsonArray = new JSONArray();
         for (MoveoOneEntity entity : entities) {
             try {
@@ -60,14 +66,21 @@ public class Util {
                 jsonEntity.put("sId", entity.getSId());
                 jsonArray.put(jsonEntity);
             } catch (org.json.JSONException e) {
-                Log.e(TAG, "Failed to convert entity to JSON", e);
+                log.e(TAG, "Failed to convert entity to JSON", e);
             }
         }
         return jsonArray;
     }
 
     public static byte[] performPostRequest(String endpointUrl, List<MoveoOneEntity> entities, String token) throws IOException {
-        Log.d(TAG, "Attempting POST request to " + endpointUrl + " with " + entities.size() + " entities");
+        return performPostRequest(endpointUrl, entities, token, sharedLog());
+    }
+
+    /**
+     * As {@link #performPostRequest(String, List, String)}, printing to {@code log}.
+     */
+    static byte[] performPostRequest(String endpointUrl, List<MoveoOneEntity> entities, String token, SdkLog log) throws IOException {
+        log.d(TAG, "Attempting POST request to " + endpointUrl + " with " + entities.size() + " entities");
         
         int retries = 0;
         boolean succeeded = false;
@@ -94,10 +107,10 @@ public class Util {
                 
                 // Convert List<MoveoOneEntity> to JSON Array
                 JSONObject jsonObject = new JSONObject();
-                jsonObject.put("events", convertEntitiesToJsonArray(entities));
+                jsonObject.put("events", convertEntitiesToJsonArray(entities, log));
                 // Convert JSON Array to bytes and log request body
                 String jsonBody = jsonObject.toString();
-                Log.d(TAG, "Request body: " + jsonBody);
+                log.d(TAG, "Request body: " + jsonBody);
                 byte[] postData = jsonBody.getBytes(StandardCharsets.UTF_8);
                 
                 // Write JSON to connection
@@ -118,12 +131,12 @@ public class Util {
                     InputStream errorStream = connection.getErrorStream();
                     String errorResponse = errorStream != null ? 
                         new String(readStream(errorStream), StandardCharsets.UTF_8) : "No error details";
-                    Log.e(TAG, "Server returned code " + responseCode + " with error: " + errorResponse);
+                    log.e(TAG, "Server returned code " + responseCode + " with error: " + errorResponse);
                     throw new IOException("Server returned code " + responseCode + ": " + errorResponse);
                 }
 
             } catch (Exception e) {
-                Log.e(TAG, "Request failed, attempt " + (retries + 1) + " of " + MAX_RETRIES, e);
+                log.e(TAG, "Request failed, attempt " + (retries + 1) + " of " + MAX_RETRIES, e);
                 retries++;
                 if (retries >= MAX_RETRIES) {
                     throw new IOException("Failed after " + MAX_RETRIES + " attempts", e);
@@ -141,7 +154,8 @@ public class Util {
     }
 
     /**
-     * Performs a prediction request to the Dolphin service.
+     * Performs a prediction request to the Dolphin service, with the default predict timeout
+     * (500 ms).
      * 
      * @param modelId The model ID for prediction
      * @param sessionId The current session ID
@@ -151,7 +165,36 @@ public class Util {
      * @throws IOException if request fails
      */
     public static PredictionResponse performPredictionRequest(String modelId, String sessionId, List<MoveoOneEntity> events, String token) throws IOException {
-        Log.d(TAG, "Attempting prediction request for model: " + modelId + " with " + events.size() + " events");
+        return performPredictionRequest(modelId, sessionId, events, token, EffectiveValues.DEFAULT_PREDICT_TIMEOUT_MS);
+    }
+
+    /**
+     * Performs a prediction request to the Dolphin service with a given predict timeout.
+     *
+     * @param modelId The model ID for prediction
+     * @param sessionId The current session ID
+     * @param events The events from the current buffer
+     * @param token The authorization token
+     * @param timeoutMs The predict timeout in milliseconds: the longest wait to connect and the
+     *                  longest wait for data. Allowed range 100 to 5000; a value outside it is
+     *                  clamped to the nearest limit.
+     * @return PredictionResponse containing the result
+     * @throws IOException if request fails
+     */
+    public static PredictionResponse performPredictionRequest(String modelId, String sessionId, List<MoveoOneEntity> events, String token, int timeoutMs) throws IOException {
+        return performPredictionRequest(Constants.DOLPHIN_BASE_URL, modelId, sessionId, events, token, timeoutMs, sharedLog());
+    }
+
+    /**
+     * As {@link #performPredictionRequest(String, String, List, String, int)}, against Dolphin at
+     * {@code dolphinBaseUrl}, printing to {@code log}.
+     */
+    static PredictionResponse performPredictionRequest(String dolphinBaseUrl, String modelId, String sessionId, List<MoveoOneEntity> events, String token, int timeoutMs, SdkLog log) throws IOException {
+        int predictTimeoutMs = EffectiveValues.clampPredictTimeoutMs(timeoutMs);
+        if (predictTimeoutMs != timeoutMs) {
+            log.d(TAG, "predict timeout: requested " + timeoutMs + " ms is outside the allowed range, applied " + predictTimeoutMs + " ms");
+        }
+        log.d(TAG, "Attempting prediction request for model: " + modelId + " with " + events.size() + " events");
         
         HttpURLConnection connection = null;
         OutputStream out = null;
@@ -160,14 +203,14 @@ public class Util {
 
         try {
             // Construct the prediction endpoint URL
-            String endpointUrl = Constants.DOLPHIN_BASE_URL + "/api/models/" + 
+            String endpointUrl = dolphinBaseUrl + "/api/models/" + 
                     java.net.URLEncoder.encode(modelId, "UTF-8") + "/predict";
             
-            // Setup connection with shorter timeout for predictions
+            // The predict timeout is both the longest wait to connect and the longest wait for data
             URL url = new URL(endpointUrl);
             connection = (HttpURLConnection) url.openConnection();
-            connection.setConnectTimeout(PREDICTION_TIMEOUT);
-            connection.setReadTimeout(PREDICTION_TIMEOUT);
+            connection.setConnectTimeout(predictTimeoutMs);
+            connection.setReadTimeout(predictTimeoutMs);
 
             // Setup request method and headers
             connection.setRequestMethod("POST");
@@ -179,16 +222,16 @@ public class Util {
             // Reuse the same conversion method as analytics API
             JSONObject jsonObject = new JSONObject();
             try {
-                jsonObject.put("events", convertEntitiesToJsonArray(events));
+                jsonObject.put("events", convertEntitiesToJsonArray(events, log));
                 jsonObject.put("session_id", sessionId);
             } catch (org.json.JSONException e) {
-                Log.e(TAG, "Failed to create prediction request JSON", e);
+                log.e(TAG, "Failed to create prediction request JSON", e);
                 return new PredictionResponse(false, "error", "Failed to create request JSON");
             }
             
             // Convert JSON to bytes
             String jsonBody = jsonObject.toString();
-            Log.d(TAG, "Prediction request body: " + jsonBody);
+            log.d(TAG, "Prediction request body: " + jsonBody);
             byte[] postData = jsonBody.getBytes(StandardCharsets.UTF_8);
             
             // Write JSON to connection
@@ -275,16 +318,16 @@ public class Util {
                 byte[] responseData = readStream(in);
                 String responseBody = new String(responseData, StandardCharsets.UTF_8);
                 
-                return parsePredictionResponse(responseBody);
+                return parsePredictionResponse(responseBody, log);
             } else {
                 return new PredictionResponse(false, "error", "Request failed with status " + responseCode);
             }
 
         } catch (java.net.SocketTimeoutException e) {
-            Log.e(TAG, "Prediction request timed out", e);
-            return new PredictionResponse(false, "timeout", "Request timed out after " + PREDICTION_TIMEOUT + " milliseconds");
+            log.e(TAG, "Prediction request timed out", e);
+            return new PredictionResponse(false, "timeout", "Request timed out after " + predictTimeoutMs + " milliseconds");
         } catch (IOException e) {
-            Log.e(TAG, "Prediction request failed", e);
+            log.e(TAG, "Prediction request failed", e);
             return new PredictionResponse(false, "network_error", "Network error - please check your connection");
         } finally {
             // Cleanup
@@ -298,7 +341,7 @@ public class Util {
     /**
      * Parses a successful prediction response JSON to PredictionResponse object.
      */
-    private static PredictionResponse parsePredictionResponse(String responseBody) {
+    private static PredictionResponse parsePredictionResponse(String responseBody, SdkLog log) {
         try {
             JSONObject json = new JSONObject(responseBody);
             Double predictionProbability = null;
@@ -314,7 +357,7 @@ public class Util {
             return new PredictionResponse(true, "success", "Prediction completed successfully", 
                 predictionProbability, predictionBinary);
         } catch (Exception e) {
-            Log.e(TAG, "Failed to parse prediction response", e);
+            log.e(TAG, "Failed to parse prediction response", e);
             return new PredictionResponse(false, "error", "Failed to parse prediction response");
         }
     }
@@ -340,7 +383,15 @@ public class Util {
      * @throws IOException if request fails
      */
     public static void sendLatencyData(LatencyRequest latencyRequest, String token) throws IOException {
-        Log.d(TAG, "Sending latency data for model: " + latencyRequest.getModelId() + 
+        sendLatencyData(Constants.DOLPHIN_BASE_URL, latencyRequest, token, sharedLog());
+    }
+
+    /**
+     * As {@link #sendLatencyData(LatencyRequest, String)}, to Dolphin at
+     * {@code dolphinBaseUrl}, printing to {@code log}.
+     */
+    static void sendLatencyData(String dolphinBaseUrl, LatencyRequest latencyRequest, String token, SdkLog log) throws IOException {
+        log.d(TAG, "Sending latency data for model: " + latencyRequest.getModelId() + 
               " with execution time: " + latencyRequest.getTotalExecutionTimeMs() + "ms");
         
         HttpURLConnection connection = null;
@@ -350,7 +401,7 @@ public class Util {
 
         try {
             // Construct the prediction-latency endpoint URL
-            String endpointUrl = Constants.DOLPHIN_BASE_URL + "/api/prediction-latency";
+            String endpointUrl = dolphinBaseUrl + "/api/prediction-latency";
             
             // Setup connection
             URL url = new URL(endpointUrl);
@@ -382,13 +433,13 @@ public class Util {
                 jsonObject.put("latency_data", latencyDataJson);
                 
             } catch (org.json.JSONException e) {
-                Log.e(TAG, "Failed to create latency request JSON", e);
+                log.e(TAG, "Failed to create latency request JSON", e);
                 return;
             }
             
             // Convert JSON to bytes
             String jsonBody = jsonObject.toString();
-            Log.d(TAG, "Latency request body: " + jsonBody);
+            log.d(TAG, "Latency request body: " + jsonBody);
             byte[] postData = jsonBody.getBytes(StandardCharsets.UTF_8);
             
             // Write JSON to connection
@@ -405,17 +456,17 @@ public class Util {
                 in = connection.getInputStream();
                 byte[] responseData = readStream(in);
                 String responseBody = new String(responseData, StandardCharsets.UTF_8);
-                Log.d(TAG, "Latency data sent successfully: " + responseBody);
+                log.d(TAG, "Latency data sent successfully: " + responseBody);
             } else {
                 // Read error response
                 InputStream errorStream = connection.getErrorStream();
                 String errorResponse = errorStream != null ? 
                     new String(readStream(errorStream), StandardCharsets.UTF_8) : "No error details";
-                Log.e(TAG, "Failed to send latency data. Server returned code " + responseCode + " with error: " + errorResponse);
+                log.e(TAG, "Failed to send latency data. Server returned code " + responseCode + " with error: " + errorResponse);
             }
 
         } catch (IOException e) {
-            Log.e(TAG, "Failed to send latency data", e);
+            log.e(TAG, "Failed to send latency data", e);
             throw e;
         } finally {
             // Cleanup
